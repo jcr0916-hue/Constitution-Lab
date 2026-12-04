@@ -120,3 +120,47 @@
 
 .linklike{font:inherit;background:none;border:0;padding:0;color:#cbd5e1;text-decoration:underline;cursor:pointer}
 @media(prefers-reduced-motion:reduce){.opt{transition:none}}
+
+/* Experiment 1 */
+.changed{font:14.5px/1.5 var(--font-sans) !important;background:#eef2ff;border:1px solid #dcd6ff;border-radius:var(--r-md);padding:10px 14px;color:#1e293b !important}
+.aside{background:#f5f7fb;border-left:3px solid var(--violet);border-radius:0 10px 10px 0;padding:10px 14px;margin:10px 0 14px;font:14.5px/1.55 var(--font-sans);color:#334155}
+.aside b{display:block;font:700 11px/1 var(--font-sans);letter-spacing:.1em;text-transform:uppercase;color:#5940b5;margin-bottom:6px}
+.meters{display:flex;flex-wrap:wrap;gap:8px 20px;font:600 13.5px/1.4 var(--font-sans);color:#475569;background:#f5f7fb;border-radius:var(--r-md);padding:10px 14px;margin:0 0 14px}
+.meters b{color:var(--navy);letter-spacing:2px;margin-left:6px}
+.happened{border:1px solid #e2e8f0;border-radius:var(--r-md);padding:14px 16px;margin:0 0 14px}
+.happened .lbl,.mini .lbl{display:block;font:700 11px/1.3 var(--font-sans);letter-spacing:.1em;text-transform:uppercase;color:#64748b;margin-bottom:6px}
+.happened p{font:16px/1.6 var(--font-serif);color:#1e293b}
+.pill{display:inline-block;font:700 12px/1 var(--font-sans) !important;letter-spacing:.06em;background:var(--navy);color:#fff !important;border-radius:999px;padding:6px 11px;margin:6px 0 10px !important}
+.xopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.xopt{text-align:left;display:flex;flex-direction:column;gap:5px;padding:14px 15px;border:1.5px solid var(--line);border-radius:var(--r-md);background:#fff;cursor:pointer;font-family:var(--font-sans);transition:border-color var(--dur-fast),box-shadow var(--dur-fast)}
+.xopt .t{font:700 15.5px/1.3 var(--font-sans);color:var(--navy)}
+.xopt .s{font:13.5px/1.45 var(--font-sans);color:#475569}
+.xopt:hover:not([disabled]){border-color:#5940b5;box-shadow:0 0 0 1px #5940b5}
+.xopt:focus-visible{outline:3px solid #5940b5;outline-offset:2px}
+.xopt[disabled]{cursor:not-allowed;background:#f5f7fb;border-style:dashed}
+.xopt[disabled] .t,.xopt[disabled] .s{color:#64748b}
+.xopt .why{font:13px/1.45 var(--font-sans);color:#475569;border-top:1px solid #e2e8f0;padding-top:6px;margin-top:2px}
+.xopt .was{align-self:flex-start;font:700 11px/1 var(--font-sans);color:#3b2bb5;background:#eef2ff;border-radius:999px;padding:4px 8px}
+.result-card{border:1px solid var(--line-2);background:linear-gradient(180deg,#fbfaff,#f6f4ff);border-radius:var(--r-lg);padding:18px 20px;margin:6px 0 18px}
+.result{margin:10px 0 12px;border-top:1px solid #e2e8f0}
+.result .row{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid #e2e8f0;font:14.5px/1.4 var(--font-sans);color:#334155}
+.result .row span:last-child{text-align:right;font-weight:700;color:var(--navy)}
+.result .row .good{color:var(--ok) !important}
+.result .row .bad{color:var(--warn) !important}
+.risk{font-size:15px !important}
+.compare{margin:0 0 18px}
+.twocol{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 12px}
+.mini{background:#f5f7fb;border-radius:var(--r-md);padding:12px 14px}
+.mini .h{font:700 16px/1.35 var(--font-serif) !important;color:var(--navy) !important;margin:0 0 6px}
+.mini .quiet{margin:0}
+.change{border-top:1px solid #e2e8f0;padding-top:16px;margin-top:6px}
+.chgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:8px 0 6px}
+.chsel{display:flex;flex-direction:column;gap:4px;min-width:0}
+.chsel span{font:600 12.5px/1.3 var(--font-sans);color:#475569}
+.chsel select{font:14.5px/1.3 var(--font-sans);padding:9px 10px;border:1.5px solid #d6dbe6;border-radius:10px;background:#fff;color:var(--ink);width:100%}
+.chsel select:focus{outline:none;border-color:#5940b5;box-shadow:0 0 0 3px rgba(89,64,181,.2)}
+.chsel select:disabled{background:#f5f7fb;color:#64748b}
+@media(max-width:640px){.twocol,.chgrid{grid-template-columns:1fr}.result .row{flex-direction:column;gap:2px}.result .row span:last-child{text-align:left}}
+@media(prefers-reduced-motion:reduce){.xopt{transition:none}}
+.panel a.ghost{color:var(--ink)}
+.panel a.ghost:hover{color:#fff}
