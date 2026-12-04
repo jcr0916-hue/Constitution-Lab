@@ -18,7 +18,7 @@ It is not a historical-document viewer and not a conventional civics textbook.
 ## How the site works
 
 - **Welcome → Constitution Builder** — the welcome screen has one action, **Start your constitution**, which opens the builder (`builder/`).
-- **Constitution Builder (`builder/`)** — phase 1: write three rules (who runs the government, the legislature, who chooses it), name the offices and bodies those rules create, then watch the government take office (seeded election, seat bars, coalition or appointment). "Watch for" notes and real-world echoes, no scores. Design: `docs/constitution-builder-design.md`.
+- **Constitution Builder (`builder/`)** — phase 1: write three rules (who runs the government, the legislature, who chooses it), name the offices and bodies those rules create, then watch the government take office (seeded election, seat bars, coalition or appointment). Phase 2 adds step 4, **Experiment 1: Pass the Bridge and Rail Act**, played under the visitor's rules (the shortcut becomes a confidence vote, a decree, an edict or nothing at all), plus "change one rule and run it again" with the two runs side by side. "Watch for" notes and real-world echoes, no scores. Design: `docs/constitution-builder-design.md`.
 - **Experiment 01 (`experiments/norland/`)** — the Norland bill-passing game, now reached from the Main Lab. Old `/#experiment` links redirect there.
 - **Main Lab (`home/`)** — hub for **Learning**, **Experiments**, and the **Constitution Builder**.
 - **Notes & sources (`notes/`)** — what is invented (Norland, characters, game scoring) vs what is historical (cited cases), plus the full list of builder echoes and their sources, read from `builder/data.json`. How cases are sourced: `docs/sourcing-policy.md`.
@@ -66,7 +66,7 @@ npx serve .
 
 Then visit `http://localhost:8000`.
 
-**What to check:** welcome renders → Start your constitution opens the builder → Draft, Form and Take office work for odd and non-democratic combinations → Experiment 01 still plays at `experiments/norland/` → Main Lab sections link correctly → Norland decision paths + rewind + session resume still behave → keyboard nav → reduced-motion → mobile/desktop → existing URLs still work.
+**What to check:** welcome renders → Start your constitution opens the builder → Draft, Form, Take office and Experiment 1 work for odd and non-democratic combinations → change one rule and rerun shows both runs side by side → Experiment 01 still plays at `experiments/norland/` → Main Lab sections link correctly → Norland decision paths + rewind + session resume still behave → keyboard nav → reduced-motion → mobile/desktop → existing URLs still work.
 
 ## Workflow
 

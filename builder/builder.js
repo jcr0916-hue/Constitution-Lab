@@ -1,4 +1,4 @@
-/* Constitution Lab — Constitution Builder, phase 1 (Draft + Form + Take office).
+/* Constitution Lab — Constitution Builder (Draft + Form + Take office + Experiment 1).
    Static, no build step. Everything the builder knows lives in data.json.
    The whole constitution is one plain object (C), which is what later makes saving easy. */
 (function(){
@@ -7,7 +7,11 @@
 var KEY = 'constitutionlab.builder.v1';
 var D = null;          // data.json
 var C = null;          // the constitution
-var step = 'draft';    // draft | form | office
+var step = 'draft';    // draft | form | office | test
+var X = null;          // the experiment in progress
+var runs = [];         // finished experiment runs, newest last, for side-by-side comparison
+var change = null;     // the one rule changed for a rerun, if any
+var pending = null;    // the lever being changed in the "change one rule" picker
 var app = document.getElementById('app');
 var stepper = document.getElementById('stepper');
 
@@ -23,7 +27,7 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; var t
 function newSeed(){ return 1000 + Math.floor(Math.random() * 9000); }
 function lever(id){ return D.levers.filter(function(l){ return l.id === id; })[0]; }
 function option(leverId, optId){ var l = lever(leverId); return l ? l.options.filter(function(o){ return o.id === optId; })[0] : null; }
-function save(){ try{ sessionStorage.setItem(KEY, JSON.stringify({ C:C, step:step })); }catch(e){} }
+function save(){ try{ sessionStorage.setItem(KEY, JSON.stringify({ C:C, step:step, X:X, runs:runs, change:change })); }catch(e){} }
 function load(){ try{ var raw = sessionStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; }catch(e){ return null; } }
 function clearSaved(){ try{ sessionStorage.removeItem(KEY); }catch(e){} }
 function fresh(){ return { version:1, country:'', rules:{ hog:null, legislature:null, electoral:null }, actors:{}, seed:newSeed() }; }
@@ -171,6 +175,7 @@ function takeOffice(){
     if(isBicameral()) out.chambers.push(chamber(rng, 50, A('upper').name));
   }
   var lower = out.chambers[0], m = lower && lower.kind === 'elected' ? majorityOf(lower) : null;
+  out.m = m;
   var lead = leader(), who = esc(full(lead));
   var leg = esc(legName());
   var govList = m ? m.gov.map(function(g){ return esc(g.name); }).join(' + ') : '';
@@ -207,6 +212,7 @@ function takeOffice(){
     }
   } else if(h === 'direct_presidential'){
     var pv = isElected() ? presidentialVote(rng, lower.groups.map(function(g){ return g.votes; })) : { party:-1, pct:Math.round(48 + rng() * 10) };
+    out.presParty = pv.party;
     out.story.push(who + ' wins the presidential election with ' + pv.pct + '% of the vote' + (pv.party >= 0 ? ', standing for ' + esc(A('party' + pv.party).name) : '') + '.');
     if(m){
       out.govParties = [pv.party];
@@ -217,11 +223,13 @@ function takeOffice(){
     else out.labels.push('The president has no party bloc in the ' + leg);
   } else if(h === 'dual_executive'){
     var pv2 = isElected() ? presidentialVote(rng, lower.groups.map(function(g){ return g.votes; })) : { party:-1, pct:Math.round(48 + rng() * 10) };
+    out.presParty = pv2.party;
     out.story.push(esc(full('president')) + ' wins the presidential election with ' + pv2.pct + '% of the vote' + (pv2.party >= 0 ? ', standing for ' + esc(A('party' + pv2.party).name) : '') + '.');
     if(m){
       out.story.push((m.single ? esc(m.gov[0].name) + ' holds a majority and backs ' : govList + ' form a coalition and back ') + who + ' to lead the government.');
       out.govParties = m.gov.map(function(g){ return g.party; });
       var inGov = m.gov.some(function(g){ return g.party === pv2.party; });
+      out.cohab = !inGov;
       out.labels.push(inGov ? 'President and prime minister on the same side' : 'Cohabitation: the president’s party is in opposition');
     } else {
       out.story.push('The president appoints ' + who + '. With no legislature able to remove them, the prime minister answers only to the president.');
@@ -272,10 +280,365 @@ function appointer(){
   return full('hog');
 }
 
+/* ---------- Experiment 1: the Bridge and Rail Act, under the visitor's rules ----------
+   Same engine as Norland (Experiment 01): P = progress on the Act, K = political capital,
+   U = exposure (legal exposure for a decree, resistance in the regions for an order or edict),
+   out = removed from office. Three decisions. What each choice means comes from the constitution. */
+function situation(){
+  var r = takeOffice(), h = C.rules.hog, L = C.rules.legislature, lower = r.chambers[0];
+  var s = { h:h, lead:full(leader()), leadTitle:A(leader()).title || '', leg:legName(), cos:A('cos').name, court:A('court').name, office:r };
+  s.legBlocks = L === 'unicameral' || isBicameral();
+  s.autocrat = h === 'ruling_monarch' || h === 'ruling_council';
+  s.removable = ((h === 'parliamentary_confidence' || h === 'dual_executive') && s.legBlocks) || h === 'ruling_council';
+  s.cohab = !!r.cohab;
+  // Who has to be won over
+  var gp = r.govParties || [];
+  if(!s.legBlocks) s.support = L === 'advisory_council' ? 'advisory' : 'none';
+  else if(lower.kind === 'lot') s.support = 'lot';
+  else if(lower.kind === 'appointed') s.support = 'appointed';
+  else if(s.autocrat || !gp.length || gp[0] < 0) s.support = 'outside';
+  else {
+    var seats = lower.groups.filter(function(g){ return gp.indexOf(g.party) >= 0; }).reduce(function(a, g){ return a + g.seats; }, 0);
+    var need = Math.floor(lower.size / 2) + 1;
+    s.support = seats < need ? 'minority' : (gp.length > 1 ? 'coalition' : 'majority');
+  }
+  s.party = gp.length && gp[0] >= 0 ? A('party' + gp[0]).name : '';
+  s.partner = gp.length > 1 ? A('party' + gp[1]).name : '';
+  s.largest = r.m ? r.m.largest.name : '';
+  s.oppParty = r.oppParty || s.largest;
+  s.oppLead = isElected() ? A('opp').name : '';
+  // A second chamber the government doesn't control
+  s.upperName = isBicameral() ? A('upper').name : '';
+  s.upper = null;
+  if(isBicameral() && r.chambers[1] && r.chambers[1].kind === 'elected' && gp.length && gp[0] >= 0 && !s.autocrat){
+    var up = r.chambers[1], upSeats = up.groups.filter(function(g){ return gp.indexOf(g.party) >= 0; }).reduce(function(a, g){ return a + g.seats; }, 0);
+    if(upSeats < Math.floor(up.size / 2) + 1) s.upper = L === 'bicameral_equal' ? 'blocks' : 'delays';
+  }
+  // The shortcut, and what it becomes under these rules
+  if(h === 'collegial_directorial'){ s.kind = null; s.noShortcut = 'Not available under your rules: no single member of the ' + A('council').name + ' can act alone. Every decision belongs to the council together.'; }
+  else if(h === 'ruling_monarch') s.kind = 'edict';
+  else if(h === 'ruling_council') s.kind = 'cdecree';
+  else if(!s.legBlocks) s.kind = 'order';
+  else if(h === 'parliamentary_confidence') s.kind = 'confidence';
+  else if(h === 'direct_presidential') s.kind = 'decree';
+  else if(h === 'dual_executive'){
+    if(s.cohab){ s.kind = null; s.noShortcut = 'Not available under your rules: only the president can issue a decree, and ' + full('president') + ' is on the other side.'; }
+    else s.kind = 'decree';
+  } else { s.kind = null; s.noShortcut = 'Not available under your rules: a president chosen by the ' + s.leg + ' has no decree power, and can’t dissolve the ' + s.leg + '.'; }
+  s.signer = h === 'dual_executive' ? full('president') : s.lead;
+  s.startK = { majority:3, appointed:3, coalition:2, lot:2, advisory:2, none:2, outside:1, minority:1 }[s.support];
+  return s;
+}
+function whoShort(s){
+  return { majority:'your own backbenchers in ' + s.party, coalition:s.partner, minority:s.oppParty, lot:'the citizen members of the ' + s.leg,
+    appointed:'the appointed members of the ' + s.leg, outside:s.largest + ' in the ' + s.leg, advisory:'the ' + s.leg, none:'the regional governors' }[s.support];
+}
+function shortcutOpt(s){
+  var t = {
+    confidence:['Make it a confidence vote', '“Pass it, or bring the government down.”'],
+    decree:[s.h === 'dual_executive' ? 'Ask the President for a decree' : 'Sign a decree', 'Time-limited, and it starts today.'],
+    edict:['Issue a royal decree', 'No vote needed.'],
+    cdecree:['Have the council decree it', 'Behind closed doors, by tonight.'],
+    order:['Make it law by order', 'There’s no legislature to vote on it.']
+  }[s.kind];
+  return t ? { id:'go', title:t[0], sub:t[1] } : { id:'go', title:'Take the shortcut', sub:'Not available', off:s.noShortcut };
+}
+function expSteps(s){
+  var E = esc, lead = E(s.lead), leg = E(s.leg), who = E(whoShort(s)), cos = E(s.cos);
+  var regionsKind = s.kind === 'edict' || s.kind === 'cdecree' || s.kind === 'order';
+  var legislative = s.legBlocks || s.support === 'outside';
+  var dealOut = {
+    majority:['You meet your own backbenchers. The ones whose districts the rail line skips want a station each. You give them three.', 'With a single-party majority, the hardest negotiations happen inside your own party.'],
+    coalition:['You sit down with ' + E(s.partner) + '. They want the route moved away from their towns, and a say in the contracts.', 'In a coalition, the junior partner’s leverage is simple: without it, there’s no ' + (s.removable ? 'government.' : 'majority.')],
+    minority:['You invite ' + (s.oppLead ? E(s.oppLead) + ', who leads ' + E(s.oppParty) + ',' : E(s.oppParty)) + ' to lunch. They want the rail money moved to their region.', s.removable ? 'A government without a majority lives on deals, renewed vote by vote.' : 'With the ' + leg + ' in other hands, every law is a negotiation.'],
+    lot:['You open the books. For three days, engineers, economists and people along the route answer the citizen members’ questions.', 'Members chosen by lot have no party to answer to and no re-election to win. Persuasion works on them; party discipline doesn’t.'],
+    appointed:['You brief the appointed members of the ' + leg + '. They nod. They were always going to nod.', 'A chamber of appointees rarely says no. Its approval also tells the public less.'],
+    outside:['You send ministers to court ' + E(s.largest) + ' in the ' + leg + '. They want the route to run through their strongholds.', 'The ' + leg + ' can’t remove ' + lead + ', but a law it has agreed to is easier to carry out.'],
+    advisory:['You put the plan to the ' + leg + '. It suggests a cheaper route and more local hiring. You don’t have to listen. You listen anyway.', 'An advisory council can’t block anything. Its value is the warning it gives, if anyone takes it.'],
+    none:['You call in the regional governors. Two want more bridges. One wants the rail line to stop at the regional border.', 'With no legislature, the bargaining doesn’t disappear. It moves to the people who have to carry the law out.']
+  }[s.support];
+  var goOut = {
+    confidence:['You tell the ' + leg + ' that the vote on the Act is a vote on your government. Pass it, or bring you down. ' + (s.support === 'majority' ? 'Your own backbenchers' : who.charAt(0).toUpperCase() + who.slice(1)) + ' must decide how much they want an election.', 'In a confidence system, a government can tie its survival to a bill. It’s a powerful threat, and it works only so many times.'],
+    decree:['The folder holds an emergency decree. ' + E(s.signer) + ' signs at nine; by 9:05, bulldozers are being scheduled. Legally, the bridges are funded. Politically, the ' + leg + ' has noticed.', 'A time-limited decree takes effect now and lasts only if the ' + leg + ' later agrees. Speed now, permanence only with its help.'],
+    edict:[lead + ' signs a royal decree. Nobody has to vote on it. By the afternoon the regional governors have their orders, and some of them have questions.', 'When one person can make the law, passing it is easy. The hard part moves: carrying it out depends on officials and regions going along.'],
+    cdecree:['The ' + E(A('rcouncil').name) + ' meets behind closed doors and approves the Act by evening. Not every member looks happy about it.', 'In a ruling council, the vote that matters happens in private. Losing support there matters more than anywhere else.'],
+    order:[lead + ' signs the Act into law. With no legislature, there’s nobody to vote on it. The regions get their orders the same day.', 'When the executive makes the law, passing it is easy. Carrying it out depends on the people who have to build it.']
+  }[s.kind] || ['', ''];
+  var waitOut = s.removable && !s.autocrat ? 'You hold off. The pressure builds on ' + who + ', and on you.'
+    : (s.autocrat ? 'You hold off. Nobody can vote you out, so nothing forces your hand. The question is who notices you hesitating.'
+    : 'You hold off. Nobody can remove you before the term ends, so there’s no emergency. There’s also no deadline, and that cuts both ways.');
+  var dbl = {
+    confidence:['Double down', 'Another confidence vote, on the money for it.', 'You do it again. It works again, just. Members of your own side start asking how many times you can threaten them with an election.'],
+    decree:['Double down', 'A second, bigger decree.', 'A second decree follows, wider than the first. Supporters cheer. The ' + leg + '’s lawyers cheer too, in a very different way.'],
+    edict:['Double down', 'A second decree, wider than the first.', 'The second decree is firmer. Work starts everywhere, and so do the complaints.'],
+    cdecree:['Double down', 'Have the council order the regions to comply.', 'The council’s order is firmer. Work starts everywhere, and so do the complaints, quietly.'],
+    order:['Double down', 'Order the regions to comply.', 'The second order is firmer. Work starts everywhere, and so do the complaints.']
+  }[s.kind] || ['Push harder', 'Set a hard deadline and call in every favour.', 'You set a deadline and lean on everyone who owes you. Some move. Some dig in.'];
+  var pub;
+  if(s.h === 'ruling_council') pub = ['Rally the party', 'Make your case to the members below the council.', function(o){ return o ? 'While you tour the provinces, the ' + E(A('rcouncil').name) + ' meets without you, and chooses a new leader.' : 'You tour the provinces and the party offices. The applause is loud enough for the council to hear.'; }];
+  else if(s.autocrat || s.support === 'none') pub = ['Tour the regions', 'Make the case in person, province by province.', function(){ return 'You take the plan on the road: town squares, building sites, a great many bridges photographed from flattering angles. Some of the doubters come round.'; }];
+  else if(s.removable && !s.cohab) pub = [s.h === 'dual_executive' ? 'Ask for an early election' : 'Call an early election', 'Let the voters settle it.', function(o){ return o ? 'You call an election and campaign on the Act. The voters choose someone else.' : 'You call an election and campaign on the Act. You come back with a mandate, and the ' + leg + ' gets the message.'; }];
+  else if(s.removable && s.cohab) pub = ['Ask for an early election', 'Only the President can call one.', function(){ return E(full('president')) + ' declines. The President’s party sees no reason to give you an election on your terms.'; }];
+  else pub = ['Go to the public', 'Take your case to the voters and let pressure do the work.', function(){ return 'You take your case on the road: rallies, town halls, a great many bridges photographed from flattering angles. Pressure builds, slowly, on a ' + (s.legBlocks ? leg + ' that can’t be dissolved.' : 'government that answers to nobody in particular.'); }];
+  var outBy = s.h === 'ruling_council' ? 'The ' + E(A('rcouncil').name) + ' meets without you and chooses a new leader.' : 'The ' + leg + ' votes no confidence in your government.';
+  return {
+    open:{
+      paras:[
+        'Eleven bridges and a new rail line, promised when ' + lead + ' took office, and stuck ever since. ' + cos + ' slides a folder across the desk.',
+        {
+          majority:'Your party, ' + E(s.party) + ', holds a majority in the ' + leg + '. But dozens of its members represent districts the rail line skips, and they’re restless.',
+          coalition:E(s.partner) + ' keeps your side in power, and its voters don’t want the rail line through their towns.',
+          minority:'Your side doesn’t have a majority in the ' + leg + '. ' + (s.oppLead ? E(s.oppLead) + ', who leads ' : '') + E(s.oppParty) + (s.oppLead ? ',' : '') + ' has the votes to stop you, and has said so.',
+          lot:'The ' + leg + ' is made of citizens drawn by lot. None of them owes you a vote, and they’ve asked hard questions about the cost.',
+          appointed:'Every member of the ' + leg + ' was appointed by ' + E(appointer()) + '. They’ll pass what they’re given. Whether anyone outside the chamber believes in it is another matter.',
+          outside:'The ' + leg + ' is elected, and ' + E(s.largest) + ' is its biggest group. It can’t remove ' + lead + ', but laws normally pass through it, and it has doubts.',
+          advisory:'The ' + leg + ' can advise but not block. The people who will actually build the bridges, in the regions, are less sure.',
+          none:'There is no legislature. You can make the law. Getting the regions to build it is another matter.'
+        }[s.support] + (s.upper === 'blocks' ? ' And the ' + E(s.upperName) + ', which your side doesn’t control, can block it.' : (s.upper === 'delays' ? ' The ' + E(s.upperName) + ', which your side doesn’t control, can delay it but not stop it.' : ''))
+      ],
+      aside: s.h === 'parliamentary_confidence' ? (s.removable ? 'Under your rules, the ' + leg + ' can remove ' + lead + '. That makes every big vote a test of survival.' : 'Under your rules, nobody can remove ' + lead + '. There’s no confidence vote to fear, and no one to share the blame with.')
+        : s.h === 'direct_presidential' ? lead + ' and the ' + (s.legBlocks ? leg : 'voters') + (s.legBlocks ? ' are elected separately. Neither can fire the other.' : ' are all there is: no legislature, a fixed term.')
+        : s.h === 'assembly_appointed' ? lead + ' was chosen by the ' + leg + ' for a fixed term. It can’t easily remove them, and they can’t dissolve it.'
+        : s.h === 'dual_executive' ? (s.cohab ? 'Under your rules, power is shared. ' + E(full('president')) + ' is from the other side, so the government can’t lean on the President.' : 'Under your rules, power is shared between ' + E(full('president')) + ' and ' + lead + '. Today they’re on the same side.')
+        : s.h === 'collegial_directorial' ? 'Under your rules, no single person governs. The ' + E(A('council').name) + ' decides together, and ' + lead + ' only chairs it this year.'
+        : s.h === 'ruling_monarch' ? lead + ' governs by right of succession. No election can remove them. That buys time, and leaves the monarch answerable for what follows.'
+        : lead + ' leads because the ' + E(A('rcouncil').name) + ' chose them, and the ' + E(A('rcouncil').name) + ' can choose again.'
+    },
+    steps:[
+      { options:[ shortcutOpt(s),
+          { id:'deal', title:'Make a deal', sub:'Give ' + who + ' something.' },
+          { id:'wait', title:'Wait them out', sub:s.removable ? 'Let the pressure build on them.' : 'What’s the rush?' } ],
+        outcome:{ go:{ p:goOut[0], a:goOut[1] }, deal:{ p:dealOut[0], a:dealOut[1] }, wait:{ p:waitOut } } },
+      { prompt:{
+          go:s.kind === 'confidence' ? 'The threat works, for now. But your own side is grumbling that you put the government on the line for bridges.'
+            : s.kind === 'decree' ? (s.oppLead ? E(s.oppLead) : 'Critics in the ' + leg) + ' call' + (s.oppLead ? 's' : '') + ' it “government by memo.” Lawyers on both sides are already drafting.'
+            : 'Two regions start work at once. A third says its budget can’t cover its share.',
+          deal:who.charAt(0).toUpperCase() + who.slice(1) + ' agree to move forward, for a price: a say in the details. Some of your allies think you gave too much away.',
+          wait:'A week later, nothing has moved. ' + (s.removable && !s.autocrat ? 'Newspapers ask whether the government can pass anything at all.' : 'The press calls the Act “quietly dying.”') },
+        options:[ { id:'double', title:dbl[0], sub:dbl[1] },
+          { id:'compromise', title:'Compromise', sub:legislative ? 'Hand them a bill they can amend.' : 'Let the regions reshape the plan.' },
+          { id:'retreat', title:'Regroup', sub:'Pause the fight for now.' } ],
+        outcome:{ double:{ p:dbl[2], a:s.kind === 'decree' ? 'Every decree is a bet that nobody with the power to undo it will bother.' : '' },
+          compromise:{ p:legislative ? 'You invite them to amend your plan. They do, heavily. But what comes out has their names on it too.' : 'You let the regions redraw the routes. Fewer bridges, but every governor has a stake in them.', a:'A law that many people shaped is slower to make and harder to undo.' },
+          retreat:{ p:'You shelve the fight and focus on what you can do alone. Less dramatic. Rather more durable.' } } },
+      { prompt:'The budget deadline is Friday. ' + cos + ' puts three options on your desk. “Choose now. The calendar doesn’t care about our rules.”',
+        options:[ { id:'press', title:'Press on', sub:'Keep using the tools you have.' },
+          { id:'peace', title:'Make peace', sub:'Trade some control for their support.' },
+          { id:'public', title:pub[0], sub:pub[1] } ],
+        outcome:{ press:function(o){ return { p:o ? 'You push for one more vote. Your own side has had enough. ' + outBy : 'You keep using the tools you have: another push, another announcement, another late night.' }; },
+          peace:function(o){ return { p:o ? 'You offer a deal, but your standing is spent. ' + outBy : 'You trade some control for some support. They bring the votes. You bring the pen.' }; },
+          public:function(o){ return { p:pub[2](o) }; } } }
+    ],
+    outCause:{ press:outBy, peace:'Even the deal couldn’t repair your standing.', public:s.h === 'ruling_council' ? 'The council replaced you while you were away.' : 'You called an election and the voters chose someone else.' }
+  };
+}
+function xFresh(){ var s = situation(); return { step:0, P:0, K:s.startK, U:0, out:false, flag:false, dealt:false, picks:[], last:null, done:false }; }
+function xApply(s, X, id){
+  var st = X.step, weak = s.support === 'minority' || s.support === 'outside';
+  if(st === 0){
+    if(id === 'go'){ X.P += 2; X.K -= weak ? 2 : 1; if(s.kind !== 'confidence'){ X.U += 2; X.flag = true; } }
+    if(id === 'deal'){ X.P += (s.support === 'majority' || s.support === 'appointed') ? 2 : 1; X.dealt = true; if(s.support === 'lot') X.K += 1; }
+    if(id === 'wait'){ X.K += 1; }
+  }
+  if(st === 1){
+    if(id === 'double'){
+      if(s.kind === 'confidence'){ X.P += 2; X.K -= 2; }
+      else if(s.kind){ X.P += 2; X.U += s.kind === 'decree' ? 2 : 1; X.K -= 1; X.flag = true; }
+      else { X.P += 1; X.K -= 1; }
+    }
+    if(id === 'compromise'){ X.P += 1; X.K += 1; X.U = 0; X.dealt = true; }
+    if(id === 'retreat'){ X.K += 1; }
+  }
+  if(st === 2){
+    if(id === 'press'){ if(s.removable){ if(X.K >= 1) X.P += 1; else X.out = true; } else { X.P += 1; X.K -= 1; if(X.flag) X.U += 1; } }
+    if(id === 'peace'){ if(s.removable && X.K < 0) X.out = true; else { X.K += s.removable ? 2 : 1; X.P += 1; X.U = 0; X.dealt = true; } }
+    if(id === 'public'){
+      if(s.h === 'ruling_council'){ if(X.K >= 1){ X.U = Math.max(0, X.U - 1); X.K += 1; } else X.out = true; }
+      else if(s.autocrat || s.support === 'none'){ X.U = Math.max(0, X.U - 1); X.K += 1; }
+      else if(s.removable && !s.cohab){ if(X.K >= 2) X.P += 2; else X.out = true; }
+      else if(s.removable && s.cohab){ X.K -= 1; }
+      else { X.K += 1; if(s.support === 'lot') X.P += 1; }
+    }
+  }
+}
+function xResult(s, X){
+  var P = Math.min(5, X.P), review = null, rows = [], E = esc;
+  if(X.flag){
+    if(s.kind === 'decree'){ review = X.U >= 3 ? 'struck' : (X.U >= 1 ? 'fragile' : 'durable'); if(review === 'struck') P = Math.max(0, P - X.U); }
+    else { review = X.U >= 3 ? 'resisted' : (X.U >= 1 ? 'uneven' : 'carried'); if(review === 'resisted') P = Math.max(0, P - 2); }
+  }
+  var blocked = s.upper === 'blocks' && !X.dealt;
+  if(blocked) P = Math.min(P, 1);
+  var law = lawLevel(P);
+  var title = s.leadTitle || (s.h === 'collegial_directorial' ? 'chair' : 'in office');
+  var keep = s.h === 'direct_presidential' || s.h === 'assembly_appointed' ? ' (fixed term)' : s.h === 'ruling_monarch' ? ' (for life)' : s.h === 'collegial_directorial' ? ' (the chair rotates)' : (!s.removable ? ' (nobody can remove you)' : '');
+  rows.push(['Your job', X.out ? 'Out of office' : 'Still ' + E(title) + keep, X.out ? 'bad' : 'good']);
+  if(review && s.kind === 'decree') rows.push(['Your decree', review === 'struck' ? 'Undone by the ' + E(s.court) : (review === 'fragile' ? 'On thin ice' : 'Replaced by a law that holds'), review === 'durable' ? 'good' : 'bad']);
+  if(review && s.kind !== 'decree') rows.push(['In the regions', review === 'resisted' ? 'Resisted: work stalls in several regions' : (review === 'uneven' ? 'Carried out unevenly' : 'Carried out'), review === 'carried' ? 'good' : 'bad']);
+  if(s.upper === 'blocks') rows.push(['The ' + E(s.upperName), blocked ? 'Blocked it' : 'Passed it, with changes', blocked ? 'bad' : 'good']);
+  if(s.upper === 'delays' && law !== 'stalled') rows.push(['The ' + E(s.upperName), 'Delayed it, then let it through', '']);
+  rows.push(['The Act', review === 'struck' ? 'On hold' : lawText(law), '']);
+  if(X.out) rows.push(['What did it', expSteps(s).outCause[X.picks[2]], '']);
+  var risk = [];
+  if(s.removable) risk.push(s.h === 'ruling_council' ? 'your place on the council' : 'your job');
+  if(X.flag) risk.push(s.kind === 'decree' ? 'whether the decree would last' : 'whether the regions would carry it out');
+  if(s.upper === 'blocks') risk.push('getting past the ' + s.upperName);
+  if(!risk.length) risk.push(s.support === 'none' || s.support === 'advisory' ? 'whether the regions would go along' : 'how long agreement takes');
+  var end;
+  if(X.out) end = { full:['The Act passes. You don’t.', 'The bridges will get built. Someone else will cut the ribbon.'], partial:['A smaller Act passes, and you lose your job anyway.', 'Half a victory and a full exit. ' + E(s.cos) + ' sends flowers.'], stalled:['You’re out, and the bill goes with you.', 'A short tenure with a long to-do list.'] }[law];
+  else if(review === 'struck') end = ['Your decree is undone.', 'The ' + E(s.court) + ' pulls it back. The bridges are on hold, and you’re still in office. A fixed term protects the person, not the policy.'];
+  else if(review === 'resisted') end = ['The Act is law. Building it is another matter.', 'Some regions build. Others find reasons not to. Nobody can vote you out, and nobody can make them hurry.'];
+  else if(blocked) end = ['The ' + E(s.upperName) + ' says no.', 'Your side controls one chamber, and every law needs both. Some call that a safeguard. Others call it gridlock.'];
+  else {
+    var shaky = review === 'fragile' || review === 'uneven';
+    end = { full:[shaky ? 'The Act passes, on thin ice.' : (s.removable ? 'The Act passes. You’re still standing.' : 'The Act passes, and it sticks.'), shaky ? 'Most of your plan is real. Part of it depends on nobody deciding to object.' : 'Eleven bridges, one very smug ' + E(s.cos) + ', and a government that got its way. Goodwill isn’t renewable.'],
+      partial:[shaky ? 'A smaller Act passes, on thin ice.' : 'A smaller Act passes.', 'Three bridges instead of eleven. Not the bill you promised. The bill you could pass.'],
+      stalled:['Nothing passes. Nothing falls.', 'The bill is dead for now, and you’re still in office. Some call that stability. Others call it a stalled agenda. Both descriptions are fair.'] }[law];
+  }
+  return { head:end[0], body:end[1], rows:rows, risk:risk };
+}
+function rulesLine(rules, only){
+  return D.levers.filter(function(l){ return !only || only.indexOf(l.id) >= 0; }).map(function(l){
+    var o = option(l.id, rules[l.id]); return o ? o.label : 'Not applicable';
+  });
+}
+function diffLevers(a, b){
+  return D.levers.filter(function(l){ return (a[l.id] || null) !== (b[l.id] || null); }).map(function(l){ return l.id; });
+}
+function lawLevel(p){ return p >= 4 ? 'full' : (p >= 2 ? 'partial' : 'stalled'); }
+function lawText(l){ return l === 'full' ? 'Passed in full' : (l === 'partial' ? 'Passed in part' : 'Stalled'); }
+function dotsH(n){ n = Math.max(0, Math.min(5, n)); return new Array(n + 1).join('●') + new Array(6 - n).join('○'); }
+function xMeters(s, X){
+  var h = '<div class="meters" aria-label="Where things stand"><span>The Act <b aria-label="' + Math.max(0, Math.min(5, X.P)) + ' of 5">' + dotsH(X.P) + '</b></span><span>Political capital <b aria-label="' + Math.max(0, Math.min(5, X.K)) + ' of 5">' + dotsH(X.K) + '</b></span>';
+  if(X.flag) h += '<span>' + (s.kind === 'decree' ? 'Legal exposure' : 'Resistance in the regions') + ' <b aria-label="' + Math.max(0, Math.min(5, X.U)) + ' of 5">' + dotsH(X.U) + '</b></span>';
+  return h + '</div>';
+}
+function xParas(o){ return (o.p ? '<p>' + o.p + '</p>' : '') + (o.a ? '<div class="aside"><b>Why this matters</b>' + o.a + '</div>' : ''); }
+function renderTest(){
+  fillActors();
+  if(!X) X = xFresh();
+  var s = situation(), T = expSteps(s), prev = runs.length ? runs[runs.length - 1] : null;
+  var h = '<header class="panel-head"><p class="kicker">Step 4 of 4 · ' + esc(C.country) + ' · Experiment 1</p><h1>Pass the Bridge and Rail Act</h1>';
+  if(X.done){ app.innerHTML = h + '</header>' + xFinishHtml(s); return; }
+  if(X.step === 0){
+    h += T.open.paras.map(function(p){ return '<p class="lead">' + p + '</p>'; }).join('') + '</header>';
+    h += '<div class="aside"><b>Why this matters</b>' + T.open.aside + '</div>';
+    if(change) h += '<p class="changed">One rule changed: <b>' + esc(change.label) + '</b>, from ' + esc(change.from) + ' to ' + esc(change.to) + '. Same names, same draw.</p>';
+  } else {
+    h += '</header>' + xMeters(s, X);
+    h += '<div class="happened"><span class="lbl">What happened</span>' + xParas(X.last) + '</div>';
+    var pr = T.steps[X.step].prompt; if(typeof pr === 'object') pr = pr[X.picks[0]];
+    h += '<p>' + pr + '</p>';
+  }
+  h += '<p class="pill">Decision ' + (X.step + 1) + ' of 3</p>';
+  var lastTime = prev && prev.picks ? prev.picks[X.step] : null;
+  h += '<div class="xopts">' + T.steps[X.step].options.map(function(o){
+    var off = o.off ? ' disabled aria-describedby="off-' + o.id + '"' : '';
+    return '<button type="button" class="xopt" data-pick="' + o.id + '"' + off + '><span class="t">' + o.title + '</span><span class="s">' + o.sub + '</span>' +
+      (o.off ? '<span class="why" id="off-' + o.id + '">' + esc(o.off) + '</span>' : '') +
+      (lastTime === o.id ? '<span class="was">Your choice last run</span>' : '') + '</button>';
+  }).join('') + '</div>';
+  app.innerHTML = h;
+}
+function xPick(id){
+  var s = situation(), T = expSteps(s), stepDef = T.steps[X.step];
+  var opt = stepDef.options.filter(function(o){ return o.id === id; })[0];
+  if(!opt || opt.off) return;
+  xApply(s, X, id);
+  X.picks.push(id);
+  var oc = stepDef.outcome[id]; if(typeof oc === 'function') oc = oc(X.out);
+  X.last = oc; X.step++;
+  if(X.step >= 3){
+    X.done = true;
+    var res = xResult(s, X);
+    runs.push({ rules:JSON.parse(JSON.stringify(C.rules)), lead:s.lead, country:C.country, head:res.head, risk:res.risk, picks:X.picks.slice(), seed:C.seed });
+    if(runs.length > 6) runs = runs.slice(-6);
+  }
+  render(true);
+}
+function xFinishHtml(s){
+  var res = xResult(s, X), h = '';
+  h += xMeters(s, X) + '<div class="happened"><span class="lbl">What happened</span>' + xParas(X.last) + '</div>';
+  h += '<section class="result-card" aria-labelledby="resH"><p class="kicker">The result</p><h2 id="resH">' + res.head + '</h2><p>' + res.body + '</p><div class="result">' +
+    res.rows.map(function(r){ return '<div class="row"><span>' + r[0] + '</span><span class="' + r[2] + '">' + r[1] + '</span></div>'; }).join('') + '</div>' +
+    '<p class="risk"><b>Where the risk sat under your rules:</b> ' + esc(res.risk.join(', and ')) + '.</p>' +
+    '<p class="quiet">No verdict here. Each design trades one risk for another. The outcomes come from a simple invented model, not a forecast.</p></section>';
+  var cur = runs[runs.length - 1], before = runs.length > 1 ? runs[runs.length - 2] : null;
+  var diff = before ? diffLevers(before.rules, cur.rules) : [];
+  if(before && diff.length){
+    var names = diff.map(function(id){ return lever(id).title.replace(/\?$/, ''); });
+    h += '<section class="compare" aria-labelledby="cmpH"><h2 id="cmpH">Your two runs, side by side</h2><div class="twocol">' +
+      [['Before', before], ['After', cur]].map(function(x){
+        return '<div class="mini"><span class="lbl">' + x[0] + ': ' + esc(rulesLine(x[1].rules, diff).join(' · ')) + '</span><p class="h">' + x[1].head + '</p><p class="quiet">The risk sat in ' + esc(x[1].risk.join(', and ')) + '.</p></div>';
+      }).join('') + '</div>';
+    var same = before.risk.join('|') === cur.risk.join('|');
+    h += '<p>' + (diff.length === 1 ? 'One rule changed: ' + esc(names[0].toLowerCase()) + '.' : 'Rules changed: ' + esc(names.join(', ').toLowerCase()) + '.') + ' ' +
+      (same ? 'The risk sat in the same place both times. Try changing a different rule.' : 'The danger didn’t disappear. It moved somewhere else.') + ' Neither run is the “right” answer.</p></section>';
+  }
+  h += changeHtml();
+  h += '<div class="actions"><button class="ghost" type="button" data-act="replay">Play again with the same rules</button><button class="ghost" type="button" data-act="toOffice">Back to your government</button><a class="ghost" href="../experiments/norland/">Experiment 01: Norland</a></div>';
+  return h;
+}
+function changeHtml(){
+  var h = '<section class="change" aria-labelledby="chH"><h2 id="chH">Change one rule and run it again</h2><p>Everything else stays the same: the names, the election draw, the bill. Pick one rule to change.</p><div class="chgrid">';
+  D.levers.forEach(function(l){
+    var applies = leverApplies(l);
+    h += '<label class="chsel"><span>' + esc(l.title) + '</span><select data-change="' + l.id + '"' + (applies ? '' : ' disabled') + '>' +
+      (applies ? '' : '<option>Not applicable</option>') +
+      l.options.map(function(o){ return '<option value="' + o.id + '"' + (C.rules[l.id] === o.id && applies ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select></label>';
+  });
+  h += '</div><p class="quiet" id="chNote" aria-live="polite"></p><div class="actions"><button class="go" type="button" data-act="rerun" disabled>Run it again with this change →</button></div></section>';
+  return h;
+}
+function appliesTo(l, rules){
+  if(!l.needs) return true;
+  return Object.keys(l.needs).every(function(k){ return l.needs[k].indexOf(rules[k]) >= 0; });
+}
+function pendingRules(){
+  var r = JSON.parse(JSON.stringify(C.rules));
+  if(!pending) return r;
+  app.querySelectorAll('select[data-change]').forEach(function(sel){
+    var id = sel.getAttribute('data-change');
+    if(id === pending || (!leverApplies(lever(id)) && appliesTo(lever(id), r))) r[id] = sel.value;
+  });
+  return r;
+}
+function refreshChange(){
+  var sels = app.querySelectorAll('select[data-change]'), r = JSON.parse(JSON.stringify(C.rules)), note = [];
+  if(pending){ var ps = app.querySelector('select[data-change="' + pending + '"]'); r[pending] = ps.value; if(ps.value === C.rules[pending]) pending = null; }
+  sels.forEach(function(sel){
+    var id = sel.getAttribute('data-change'), l = lever(id), was = leverApplies(l), now = appliesTo(l, r);
+    if(!pending){
+      sel.disabled = !was;
+      if(was) sel.value = C.rules[id];
+      else sel.innerHTML = '<option>Not applicable</option>' + l.options.map(function(o){ return '<option value="' + o.id + '">' + esc(o.label) + '</option>'; }).join('');
+      return;
+    }
+    if(id === pending) return;
+    if(!now){ sel.disabled = true; sel.innerHTML = '<option>Not applicable</option>'; note.push(l.title.replace(/\?$/, '') + ' no longer applies.'); return; }
+    if(!was){ // newly needed: let the visitor choose it
+      if(!sel.querySelector('option[value]') || sel.options[0].text === 'Not applicable') sel.innerHTML = l.options.map(function(o){ return '<option value="' + o.id + '">' + esc(o.label) + '</option>'; }).join('');
+      sel.disabled = false; note.push('Your change means you also need to choose: ' + l.title.toLowerCase().replace(/\?$/, '') + '.');
+      return;
+    }
+    sel.disabled = true; sel.value = C.rules[id];
+  });
+  var n = document.getElementById('chNote'); if(n) n.textContent = pending ? note.join(' ') || 'Everything else stays as it is.' : '';
+  var b = app.querySelector('[data-act="rerun"]'); if(b) b.disabled = !pending;
+}
+function rerun(){
+  if(!pending) return;
+  var r = pendingRules(), l = lever(pending), from = option(pending, C.rules[pending]), to = option(pending, r[pending]);
+  change = { lever:pending, label:l.title.replace(/\?$/, ''), from:from ? from.label : 'Not applicable', to:to.label };
+  C.rules = r; pending = null; X = null;
+  ['hog','president','pm','chair'].forEach(function(k){ if(C.actors[k]) delete C.actors[k].custom; });
+  go('office');
+}
+
 /* ---------- rendering ---------- */
 function renderStepper(){
-  var steps = [['draft','1','Write the rules'],['form','2','Name your government'],['office','3','Take office']];
-  var reach = { draft:true, form:draftComplete(), office:draftComplete() };
+  var steps = [['draft','1','Write the rules'],['form','2','Name your government'],['office','3','Take office'],['test','4','Run an experiment']];
+  var reach = { draft:true, form:draftComplete(), office:draftComplete(), test:draftComplete() };
   stepper.innerHTML = steps.map(function(s){
     var cur = s[0] === step;
     return '<li><button type="button" data-goto="' + s[0] + '"' + (cur ? ' aria-current="step"' : '') + (reach[s[0]] ? '' : ' disabled') + '><span class="n">' + s[1] + '</span>' + s[2] + '</button></li>';
@@ -317,7 +680,7 @@ function optionDetail(l, o){
     '</details></div>';
 }
 function renderDraft(){
-  var h = '<header class="panel-head"><p class="kicker">Step 1 of 3</p><h1>Write the rules</h1><p class="lead">Three rules to start: who runs the government, the legislature, and who chooses it. Any combination is allowed, including ones that don’t fit together. The lab will tell you what to watch for.</p></header>';
+  var h = '<header class="panel-head"><p class="kicker">Step 1 of 4</p><h1>Write the rules</h1><p class="lead">Three rules to start: who runs the government, the legislature, and who chooses it. Any combination is allowed, including ones that don’t fit together. The lab will tell you what to watch for.</p></header>';
   D.levers.forEach(function(l){
     var applies = leverApplies(l), sel = C.rules[l.id];
     h += '<fieldset class="lever' + (applies ? '' : ' off') + '"><legend><span class="n">' + l.step + '</span>' + esc(l.title) + '</legend><p class="q">' + esc(l.question) + '</p>';
@@ -337,7 +700,7 @@ function renderDraft(){
 }
 function renderForm(){
   fillActors();
-  var h = '<header class="panel-head"><p class="kicker">Step 2 of 3</p><h1>Name your government</h1><p class="lead">Your rules created these offices and bodies. Keep the suggested names, type your own, or press 🎲 to draw another.</p></header>';
+  var h = '<header class="panel-head"><p class="kicker">Step 2 of 4</p><h1>Name your government</h1><p class="lead">Your rules created these offices and bodies. Keep the suggested names, type your own, or press 🎲 to draw another.</p></header>';
   var groups = [], byGroup = {};
   roles().forEach(function(r){ if(!byGroup[r.group]){ byGroup[r.group] = []; groups.push(r.group); } byGroup[r.group].push(r); });
   groups.forEach(function(g){
@@ -377,7 +740,8 @@ function bar(ch){
 function renderOffice(){
   fillActors();
   var r = takeOffice(), lead = leader();
-  var h = '<header class="panel-head"><p class="kicker">Step 3 of 3 · ' + esc(C.country) + '</p><h1>' + esc(full(lead)) + ' takes office.</h1></header>';
+  var h = '<header class="panel-head"><p class="kicker">Step 3 of 4 · ' + esc(C.country) + '</p><h1>' + esc(full(lead)) + ' takes office.</h1></header>';
+  if(change) h += '<p class="changed">One rule changed: <b>' + esc(change.label) + '</b>, from ' + esc(change.from) + ' to ' + esc(change.to) + '. Same names, same draw. Here’s the government your new rules produce.</p>';
   h += '<section class="how" aria-labelledby="howH"><h2 id="howH">How it happened</h2><ol>' + r.story.map(function(s){ return '<li>' + s + '</li>'; }).join('') + '</ol>';
   if(r.labels.length) h += '<p class="tags">' + r.labels.map(function(l){ return '<span class="tag">' + l + '</span>'; }).join('') + '</p>';
   h += '</section>';
@@ -393,13 +757,16 @@ function renderOffice(){
   h += '</ul></section>';
   h += watchHtml();
   h += '<div class="actions"><button class="go" type="button" data-act="toDraft">Change one rule</button><button class="ghost" type="button" data-act="reroll">Hold the election again</button><button class="ghost" type="button" data-act="toForm">Rename people</button></div>';
-  h += '<section class="next"><h2>What comes next</h2><p>Soon you’ll be able to run experiments against this government: pass a bill, lose a majority, face an emergency. Until then, <a href="../experiments/norland/">Experiment 01</a> shows how one rule change moves the danger somewhere else.</p></section>';
+  h += '<section class="next"><h2>' + (change ? 'Run the experiment again' : 'Run an experiment') + '</h2><p><b>Pass the Bridge and Rail Act.</b> Three decisions, played under your rules with your people. What a shortcut means, who you have to win over, and what can go wrong all depend on the constitution you wrote.</p>' +
+    '<div class="actions"><button class="go" type="button" data-act="toTest">' + (change ? 'Run it again under the new rule →' : 'Start the experiment →') + '</button></div>' +
+    '<p class="quiet">More experiments, losing a majority, an emergency, a court case, come next. <a href="../experiments/norland/">Experiment 01: Norland</a> is still in the Main Lab.</p></section>';
   app.innerHTML = h;
 }
 function render(focus){
   renderStepper();
   if(step === 'draft') renderDraft();
   else if(step === 'form') renderForm();
+  else if(step === 'test') renderTest();
   else renderOffice();
   save();
   if(focus){
@@ -413,8 +780,15 @@ function go(s){ step = s; render(true); }
 /* ---------- events ---------- */
 app.addEventListener('change', function(e){
   var t = e.target;
+  if(t.matches && t.matches('select[data-change]')){
+    var id = t.getAttribute('data-change');
+    if(!pending || id === pending){ pending = id; }
+    refreshChange();
+    return;
+  }
   if(t.type === 'radio'){
     C.rules[t.name] = t.value;
+    X = null; change = null;
     if(t.name === 'hog'){ ['hog','president','pm','chair'].forEach(function(k){ if(C.actors[k]) delete C.actors[k].custom; }); }
     var y = window.scrollY;
     renderStepper(); renderDraft(); save();
@@ -451,7 +825,11 @@ app.addEventListener('click', function(e){
   if(act === 'toForm') go('form');
   if(act === 'toDraft') go('draft');
   if(act === 'toOffice') go('office');
-  if(act === 'reroll'){ C.seed = newSeed(); render(false); }
+  if(act === 'toTest') go('test');
+  if(act === 'replay'){ X = null; change = null; go('test'); }
+  if(act === 'rerun') rerun();
+  var pk = b.getAttribute('data-pick'); if(pk) xPick(pk);
+  if(act === 'reroll'){ C.seed = newSeed(); X = null; change = null; render(false); }
   if(act === 'rollAll'){
     roles().forEach(function(r){ if(r.party == null) delete C.actors[r.key].name; });
     roles().forEach(function(r){ if(r.party == null){ C.actors[r.key].name = pick(r.name, usedNames(r.key)); } });
@@ -464,13 +842,13 @@ stepper.addEventListener('click', function(e){
   if(b && !b.disabled) go(b.getAttribute('data-goto'));
 });
 var restart = document.getElementById('restart');
-if(restart) restart.addEventListener('click', function(){ clearSaved(); C = fresh(); go('draft'); });
+if(restart) restart.addEventListener('click', function(){ clearSaved(); C = fresh(); X = null; runs = []; change = null; pending = null; go('draft'); });
 
 /* ---------- start ---------- */
 fetch('data.json').then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(data){
   D = data;
   var s = load();
-  if(s && s.C && s.C.version === 1){ C = s.C; step = s.step || 'draft'; } else { C = fresh(); }
+  if(s && s.C && s.C.version === 1){ C = s.C; step = s.step || 'draft'; X = s.X || null; runs = s.runs || []; change = s.change || null; } else { C = fresh(); }
   if(!C.seed) C.seed = newSeed();
   if(step !== 'draft' && !draftComplete()) step = 'draft';
   render(false);
